@@ -27,8 +27,16 @@ proyecto. Se abre con doble clic, sin servidor.
    `localStorage`. Da más ancho al documento y al panel derecho.
 3. **Tres coincidencias en vez de veinte.** El panel derecho muestra sólo los
    tres fragmentos más parecidos (`const TOP = 3`). Con veinte no se leía nada.
+4. **Resumen y abstract no se seleccionan.** Se siguen leyendo, pero no se
+   comparan contra los libros: un resumen lo resume todo y el ranking pierde
+   sentido. Quedan con la clase `static` y fuera del mapa de selección.
+5. **Botón del índice más grande y contraído por defecto.** 32 px, con área de
+   clic clara; el visor abre sin el índice y lo recuerda en `localStorage`.
+6. **Trozo en verde si su mejor coincidencia supera un umbral.** El umbral es
+   `--umbral` (en porcentaje, por defecto 68). Con el corpus actual: 14 de 33
+   trozos en verde a 68 %, 7 a 70 %, 20 a 66 %.
 
-Las tres correcciones viven en `bin/render`, no en el HTML a mano: el visor se
+Las correcciones viven en `bin/render`, no en el HTML a mano: el visor se
 regenera con
 
 ```console
