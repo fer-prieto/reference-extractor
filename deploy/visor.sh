@@ -32,17 +32,33 @@ fi
 grep -qi "</html>" "$SOURCE" || { echo "sospechoso: $SOURCE no parece HTML completo" >&2; exit 1; }
 command -v nginx >/dev/null || { echo "nginx no está instalado" >&2; exit 1; }
 
+# Se elige el certificado que cubre el dominio: primero uno que lo nombre
+# exacto, después uno comodín. El nombre del certificado no dice nada.
+san_of() {
+  openssl x509 -in "/etc/letsencrypt/live/$1/cert.pem" -noout -ext subjectAltName 2>/dev/null || true
+}
+
 CERT_NAME=""
-for name in "$DOMAIN" "acuare.org"; do
-  if [ -f "/etc/letsencrypt/live/${name}/fullchain.pem" ]; then
-    CERT_NAME="$name"
-    break
-  fi
+for dir in /etc/letsencrypt/live/*/; do
+  [ -f "${dir}cert.pem" ] || continue
+  name="$(basename "$dir")"
+  case "$(san_of "$name")" in
+    *"DNS:${DOMAIN}"*) CERT_NAME="$name"; break ;;
+  esac
 done
+
 if [ -z "$CERT_NAME" ]; then
-  CERT_NAME="$(find /etc/letsencrypt/live -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | head -1)"
+  BASE="${DOMAIN#*.}"
+  for dir in /etc/letsencrypt/live/*/; do
+    [ -f "${dir}cert.pem" ] || continue
+    name="$(basename "$dir")"
+    case "$(san_of "$name")" in
+      *"DNS:*.${BASE}"*) CERT_NAME="$name"; break ;;
+    esac
+  done
 fi
-[ -n "$CERT_NAME" ] || { echo "no hay certificados en /etc/letsencrypt/live" >&2; exit 1; }
+
+[ -n "$CERT_NAME" ] || { echo "ningún certificado cubre ${DOMAIN}" >&2; exit 1; }
 
 OWNER="${SUDO_USER:-root}"
 getent group "$GROUP" >/dev/null || GROUP="$(id -gn "$OWNER")"
@@ -92,7 +108,7 @@ SIZE="$(curl -s "https://${DOMAIN}/" | wc -c || true)"
 echo
 echo "publicado: https://${DOMAIN}/"
 echo "  archivo:  ${ROOT}/index.html ($(stat -c %s "${ROOT}/index.html") bytes)"
-echo "  cert:     ${CERT_NAME}"
+echo "  cert:     ${CERT_NAME} ($(san_of "$CERT_NAME" | tail -1 | tr -s " " | cut -c1-60))"
 echo "  http:     ${CODE}"
 echo "  servido:  ${SIZE} bytes"
 [ "$CODE" = "200" ] || echo "  aviso: esperaba 200" >&2
