@@ -84,6 +84,18 @@ servidor ni red.
 - **Un chunk = un trozo de 1200 caracteres** como máximo.
 - **Sin páginas**: el corpus son `.md`; la página del PDF ya no existe aquí.
 
+## Despliegue
+
+`deploy/visor.sh` publica el visor en una máquina con nginx: copia el HTML a
+`/var/www/<dominio>`, escribe el vhost con el certificado de certbot y recarga
+nginx. Se ejecuta en el servidor y pide sudo una sola vez. El dominio y el
+grupo dueño del directorio se fijan en las primeras variables del script.
+
+```console
+$ ./deploy/visor.sh                    # toma ~/visor-index.html
+$ ./deploy/visor.sh otro/index.html
+```
+
 ## Licencia
 
 GPL-3.0-only. Ver `LICENSE`.
