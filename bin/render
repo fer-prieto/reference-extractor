@@ -33,8 +33,9 @@ TEMPLATE = r"""<!doctype html>
 <title>__TITLE__</title>
 <style>
 :root{
-  --ink:#1c1a17; --muted:#918a80; --line:#eae5dc; --bg:#fcfbf7;
-  --hover:#f4f0e8; --sel:#fff6e8; --accent:#b4642a;
+  --ink:#17191b; --muted:#8b8f94; --line:#e6e7e9; --bg:#fdfdfd;
+  --hover:#f3f4f5; --sel:#eef1f4; --accent:#3b4148;
+  --ok-bg:#edf5ec; --ok-line:#5d8a63;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
@@ -50,14 +51,14 @@ nav{border-right:1px solid var(--line); font-size:.82rem; line-height:1.35;
 nav button{
   align-self:flex-end; width:32px; height:32px; padding:0; line-height:1;
   border:1px solid var(--line); border-radius:6px; background:#fff;
-  color:#6a645b; font-size:1.05rem; font-weight:600; cursor:pointer;
+  color:#5d6167; font-size:1.05rem; font-weight:600; cursor:pointer;
 }
-nav button:hover{border-color:var(--accent); color:var(--accent)}
+nav button:hover{border-color:var(--accent); color:var(--ink)}
 nav a{display:block; color:var(--ink); text-decoration:none; padding:.16rem .4rem;
       border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 nav a:hover{background:var(--hover)}
-nav a.l2{padding-left:1.3rem; color:#4a453e}
-nav a.l3{padding-left:2.3rem; color:#6a645b}
+nav a.l2{padding-left:1.3rem; color:#4a4d51}
+nav a.l3{padding-left:2.3rem; color:#6c7074}
 main.collapsed{grid-template-columns:34px minmax(0,1fr) minmax(340px,36%)}
 main.collapsed nav{padding:.8rem .3rem; overflow:hidden}
 main.collapsed nav .links{display:none}
@@ -68,8 +69,8 @@ article .chunk{
   border-radius:3px; cursor:pointer; scroll-margin-top:2rem;
 }
 article .chunk:hover{background:var(--hover)}
-article .chunk.ok{background:#edf6ea; border-left-color:#5f8a63}
-article .chunk.ok:hover{background:#e5f0e1}
+article .chunk.ok{background:var(--ok-bg); border-left-color:var(--ok-line)}
+article .chunk.ok:hover{background:#e6f0e4}
 article .chunk.static{cursor:default}
 article .chunk.static:hover{background:none}
 article .chunk.sel{background:var(--sel); border-left-color:var(--accent)}
@@ -79,14 +80,23 @@ article h3{font-size:1.05rem; margin:1.2rem 0 .5rem}
 article p{font:1.02rem/1.7 Georgia,"Iowan Old Style",serif; margin:0 0 .9rem; max-width:46rem}
 article ul,article ol{margin:0 0 .9rem; padding-left:1.4rem; max-width:46rem}
 article li{font:1rem/1.6 Georgia,serif; margin-bottom:.2rem}
-aside{border-left:1px solid var(--line); background:#fff}
+aside{border-left:1px solid var(--line); background:#fff;
+      display:flex; flex-direction:column; gap:.6rem}
+aside .controls{display:flex; align-items:center; justify-content:flex-end; gap:.3rem;
+                font-size:.72rem; color:var(--muted)}
+aside .controls input{
+  width:3.4rem; padding:.18rem .35rem; text-align:right;
+  font:inherit; color:var(--ink); background:#fff;
+  border:1px solid var(--line); border-radius:4px;
+}
+aside .controls input:focus{outline:1px solid var(--accent); border-color:var(--accent)}
 .match{padding:.65rem 0; border-bottom:1px solid var(--line)}
 .match:last-child{border-bottom:0}
 .match .top{font-size:.72rem; color:var(--muted); margin-bottom:.3rem;
             display:flex; justify-content:space-between; gap:.6rem}
-.match .pct{color:var(--accent); font-weight:600; font-variant-numeric:tabular-nums}
+.match .pct{color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums}
 .match .book{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.match p{font:.85rem/1.55 Georgia,serif; margin:0; color:#33302b}
+.match p{font:.85rem/1.55 Georgia,serif; margin:0; color:#3a3d41}
 @media (max-width:1000px){
   main,main.collapsed{grid-template-columns:1fr; height:auto}
   article{padding:1.2rem}
@@ -98,20 +108,28 @@ aside{border-left:1px solid var(--line); background:#fff}
 <body>
 <main id="layout">
   <nav>
-    <button id="toggle" type="button" title="Ocultar índice">«</button>
+    <button id="toggle" type="button" title="Mostrar índice">«</button>
     <div class="links">__TOC__</div>
   </nav>
   <article>__DOC__</article>
-  <aside id="panel"></aside>
+  <aside>
+    <div class="controls">
+      <input id="umbral" type="number" min="0" max="100" step="1" value="__UMBRAL__"
+             aria-label="Umbral de similitud para marcar en verde">
+      <span>%</span>
+    </div>
+    <div id="panel"></div>
+  </aside>
 </main>
 <script id="scores" type="application/json">__SCORES__</script>
 <script>
 (() => {
   const scores = JSON.parse(document.getElementById('scores').textContent);
   const panel = document.getElementById('panel');
-  const nodes = [...document.querySelectorAll('article .chunk:not(.static)')];
-  const byIndex = new Map(nodes.map((n) => [Number(n.dataset.index), n]));
-  const order = nodes.map((n) => Number(n.dataset.index));
+  const nodes = [...document.querySelectorAll('article .chunk')];
+  const selectable = nodes.filter((n) => !n.classList.contains('static'));
+  const byIndex = new Map(selectable.map((n) => [Number(n.dataset.index), n]));
+  const order = selectable.map((n) => Number(n.dataset.index));
   const TOP = 3;
   let current = null;
 
@@ -138,6 +156,21 @@ aside{border-left:1px solid var(--line); background:#fff}
     if (scroll) node.scrollIntoView({block: 'center', behavior: 'smooth'});
     show(index);
   }
+
+  function paint(limit) {
+    nodes.forEach((node) => {
+      const best = Number(node.dataset.best || 0);
+      const mark = best > 0 && best >= limit && !node.classList.contains('static');
+      node.classList.toggle('ok', mark);
+    });
+  }
+
+  const umbral = document.getElementById('umbral');
+  function applyThreshold() {
+    paint((Number(umbral.value) || 0) / 100);
+    try { localStorage.setItem('umbral', umbral.value); } catch (e) {}
+  }
+  umbral.addEventListener('input', applyThreshold);
 
   document.querySelector('article').addEventListener('click', (event) => {
     const chunk = event.target.closest('.chunk');
@@ -174,9 +207,12 @@ aside{border-left:1px solid var(--line); background:#fff}
     apply(collapsed);
     try { localStorage.setItem('nav', collapsed ? '0' : '1'); } catch (e) {}
   });
-  let saved = null;
-  try { saved = localStorage.getItem('nav'); } catch (e) {}
-  apply(saved !== '1');
+
+  let savedNav = null, savedUmbral = null;
+  try { savedNav = localStorage.getItem('nav'); savedUmbral = localStorage.getItem('umbral'); } catch (e) {}
+  if (savedUmbral !== null) umbral.value = savedUmbral;
+  apply(savedNav !== '1');
+  applyThreshold();
 })();
 </script>
 </body>
@@ -202,8 +238,25 @@ def visible_chunks(text: str) -> list[tuple[int, str, bool]]:
                 kept.append(line)
         body = "\n".join(kept).strip()
         if body:
-            out.append((index, body, not STATIC_H1.match(section)))
-    return out
+            out.append([index, body, not STATIC_H1.match(section)])
+    return _merge_orphan_headings(out)
+
+
+def _merge_orphan_headings(chunks: list) -> list[tuple[int, str, bool]]:
+    """Un trozo que sólo trae encabezados se pega al siguiente con texto.
+
+    El corte por tamaño deja a veces el título de sección en un trozo y su
+    párrafo en el siguiente; sin esto queda un encabezado suelto.
+    """
+    merged, carry = [], []
+    for index, body, selectable in chunks:
+        has_body = any(not line.startswith("#") for line in body.split("\n"))
+        if not has_body:
+            carry.append(body)
+            continue
+        merged.append((index, "\n".join(carry + [body]), selectable))
+        carry = []
+    return merged
 
 
 def read_scores(path: Path) -> dict[str, list[list]]:
@@ -218,7 +271,7 @@ def read_scores(path: Path) -> dict[str, list[list]]:
     return grouped
 
 
-def build(article_md: Path, csv_path: Path, title: str, umbral: float) -> str:
+def build(article_md: Path, csv_path: Path, title: str, umbral: int) -> str:
     chunks = visible_chunks(article_md.read_text(encoding="utf-8"))
     if not chunks:
         sys.exit(f"render: {article_md} está vacío")
@@ -227,13 +280,11 @@ def build(article_md: Path, csv_path: Path, title: str, umbral: float) -> str:
     doc, toc = [], []
     for index, text, selectable in chunks:
         body, headings = to_html(text, anchor_prefix=f"c{index}-")
-        classes = ["chunk"]
-        if not selectable:
-            classes.append("static")
-        elif scores.get(str(index)) and scores[str(index)][0][0] >= umbral:
-            classes.append("ok")
+        classes = "chunk static" if not selectable else "chunk"
+        best = scores.get(str(index), [[0.0]])[0][0]
         doc.append(
-            f'<div class="{" ".join(classes)}" data-index="{index}" id="c{index}">{body}</div>'
+            f'<div class="{classes}" data-index="{index}" data-best="{best:.3f}"'
+            f' id="c{index}">{body}</div>'
         )
         for level, heading, anchor in headings:
             toc.append((level, heading, anchor, index))
@@ -249,6 +300,7 @@ def build(article_md: Path, csv_path: Path, title: str, umbral: float) -> str:
         TEMPLATE.replace("__TITLE__", title)
         .replace("__TOC__", nav)
         .replace("__DOC__", "\n".join(doc))
+        .replace("__UMBRAL__", str(umbral))
         .replace("__SCORES__", payload)
     )
 
@@ -258,12 +310,12 @@ def main() -> None:
     parser.add_argument("--thesis", type=Path, default=Path("data/tesis/tesis-avance.md"))
     parser.add_argument("--scores", type=Path, default=Path("data/scores.csv"))
     parser.add_argument("--title", default="Tesis")
-    parser.add_argument("--umbral", type=float, default=68.0,
-                        help="similitud mínima (%%) para pintar el trozo en verde")
+    parser.add_argument("--umbral", type=int, default=68,
+                        help="similitud mínima (%%) con la que el trozo se pinta en verde")
     parser.add_argument("-o", "--out", default="index.html")
     args = parser.parse_args()
 
-    html_doc = build(args.thesis, args.scores, args.title, args.umbral / 100)
+    html_doc = build(args.thesis, args.scores, args.title, args.umbral)
     Path(args.out).write_text(html_doc, encoding="utf-8")
     print(f"render: {args.out} ({len(html_doc) // 1024} KB)", file=sys.stderr)
 
