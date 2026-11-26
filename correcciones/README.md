@@ -27,18 +27,17 @@ proyecto. Se abre con doble clic, sin servidor.
    `localStorage`. Da más ancho al documento y al panel derecho.
 3. **Tres coincidencias en vez de veinte.** El panel derecho muestra sólo los
    tres fragmentos más parecidos (`const TOP = 3`). Con veinte no se leía nada.
-4. **Resumen y abstract no se seleccionan.** Se siguen leyendo, pero no se
-   comparan contra los libros: un resumen lo resume todo y el ranking pierde
-   sentido. Quedan con la clase `static` y fuera del mapa de selección. El
-   título "Resumen" viaja con su párrafo: un trozo que sólo trae encabezados se
-   pega al siguiente con texto, para que no quede un título suelto.
-5. **Botón del índice más grande y contraído por defecto.** 32 px, con área de
-   clic clara; el visor abre sin el índice y lo recuerda en `localStorage`.
+4. **Resumen y abstract quedan sólo como título.** No se seleccionan ni se
+   comparan: un resumen lo resume todo y el ranking pierde sentido. Del bloque
+   se conserva la línea del encabezado y se descarta el cuerpo; la clase
+   `static` los deja fuera del mapa de selección.
+5. **Botón del índice de 40 px y contraído por defecto.** Con sombra y borde
+   visible; la franja plegada mide 52 px. Lo recuerda en `localStorage`.
 6. **Trozo en verde si su mejor coincidencia supera un umbral.** El umbral se
-   escribe en el campo de la esquina superior derecha (68 por defecto) y se
-   repinta al instante; queda guardado en `localStorage`. `--umbral` fija el
-   valor inicial al renderizar. Con el corpus actual: 14 de 33 trozos en verde
-   a 68 %, 7 a 70 %, 20 a 66 %.
+   escribe junto a "Similitud con las referencias", en la esquina superior
+   derecha (68 por defecto), y se repinta al instante; queda en `localStorage`.
+   `--umbral` fija el valor inicial al renderizar. Con el corpus actual: 14 de
+   33 trozos en verde a 68 %, 7 a 70 %, 20 a 66 %.
 7. **Paleta neutra.** Fondo blanco roto, grises para texto y bordes, selección
    en gris azulado. El verde queda reservado para el umbral y el ámbar
    desaparece.

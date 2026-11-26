@@ -61,10 +61,10 @@ indexar y consultar: el corte y el modelo.
 - **Derecha**: vacío hasta que se elige un trozo; después, los tres fragmentos
   más parecidos de todos los libros, con su porcentaje.
 
-El índice lateral arranca plegado. El resumen y el abstract se leen pero no se
-seleccionan. Un trozo se pinta en verde cuando su mejor coincidencia supera el
-umbral: se cambia en el campo de la esquina superior derecha, o con `--umbral`
-al renderizar (68 % por defecto).
+El índice lateral arranca plegado. El resumen y el abstract aparecen sólo como
+título: no se seleccionan. Un trozo se pinta en verde cuando su mejor
+coincidencia supera el umbral, que se escribe junto a "Similitud con las
+referencias" o se fija con `--umbral` al renderizar (68 % por defecto).
 
 ```console
 $ python3 bin/render --umbral 72 -o index.html

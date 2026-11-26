@@ -49,9 +49,10 @@ nav,article,aside{overflow:auto; padding:1.4rem 1.1rem}
 nav{border-right:1px solid var(--line); font-size:.82rem; line-height:1.35;
     display:flex; flex-direction:column; gap:.6rem}
 nav button{
-  align-self:flex-end; width:32px; height:32px; padding:0; line-height:1;
-  border:1px solid var(--line); border-radius:6px; background:#fff;
-  color:#5d6167; font-size:1.05rem; font-weight:600; cursor:pointer;
+  align-self:flex-end; width:40px; height:40px; padding:0; line-height:1;
+  border:1px solid #cfd2d6; border-radius:8px; background:#fff;
+  color:#3b4148; font-size:1.15rem; font-weight:600; cursor:pointer;
+  box-shadow:0 1px 2px rgba(0,0,0,.04);
 }
 nav button:hover{border-color:var(--accent); color:var(--ink)}
 nav a{display:block; color:var(--ink); text-decoration:none; padding:.16rem .4rem;
@@ -59,8 +60,8 @@ nav a{display:block; color:var(--ink); text-decoration:none; padding:.16rem .4re
 nav a:hover{background:var(--hover)}
 nav a.l2{padding-left:1.3rem; color:#4a4d51}
 nav a.l3{padding-left:2.3rem; color:#6c7074}
-main.collapsed{grid-template-columns:34px minmax(0,1fr) minmax(340px,36%)}
-main.collapsed nav{padding:.8rem .3rem; overflow:hidden}
+main.collapsed{grid-template-columns:52px minmax(0,1fr) minmax(340px,36%)}
+main.collapsed nav{padding:.8rem .35rem; overflow:hidden}
 main.collapsed nav .links{display:none}
 main.collapsed nav button{align-self:center}
 article{padding:2rem 3rem 6rem}
@@ -82,12 +83,13 @@ article ul,article ol{margin:0 0 .9rem; padding-left:1.4rem; max-width:46rem}
 article li{font:1rem/1.6 Georgia,serif; margin-bottom:.2rem}
 aside{border-left:1px solid var(--line); background:#fff;
       display:flex; flex-direction:column; gap:.6rem}
-aside .controls{display:flex; align-items:center; justify-content:flex-end; gap:.3rem;
-                font-size:.72rem; color:var(--muted)}
+aside .controls{display:flex; align-items:center; gap:.45rem; flex-wrap:wrap;
+                font-size:.82rem; color:#3b4148}
+aside .controls .label{flex:1; min-width:9rem; line-height:1.3}
 aside .controls input{
-  width:3.4rem; padding:.18rem .35rem; text-align:right;
-  font:inherit; color:var(--ink); background:#fff;
-  border:1px solid var(--line); border-radius:4px;
+  width:4.2rem; padding:.35rem .45rem; text-align:center;
+  font:inherit; font-size:.95rem; font-weight:600; color:var(--ink); background:#fff;
+  border:1px solid #cfd2d6; border-radius:6px;
 }
 aside .controls input:focus{outline:1px solid var(--accent); border-color:var(--accent)}
 .match{padding:.65rem 0; border-bottom:1px solid var(--line)}
@@ -114,8 +116,9 @@ aside .controls input:focus{outline:1px solid var(--accent); border-color:var(--
   <article>__DOC__</article>
   <aside>
     <div class="controls">
+      <span class="label">Similitud con las referencias</span>
       <input id="umbral" type="number" min="0" max="100" step="1" value="__UMBRAL__"
-             aria-label="Umbral de similitud para marcar en verde">
+             aria-label="Porcentaje de similitud con las referencias">
       <span>%</span>
     </div>
     <div id="panel"></div>
@@ -234,8 +237,11 @@ def visible_chunks(text: str) -> list[tuple[int, str, bool]]:
             if H1.match(line):
                 skipping = bool(SKIP_H1.match(line))
                 section = line
-            if not skipping:
-                kept.append(line)
+            if skipping:
+                continue
+            if STATIC_H1.match(section) and not line.startswith("#"):
+                continue
+            kept.append(line)
         body = "\n".join(kept).strip()
         if body:
             out.append([index, body, not STATIC_H1.match(section)])
@@ -251,7 +257,7 @@ def _merge_orphan_headings(chunks: list) -> list[tuple[int, str, bool]]:
     merged, carry = [], []
     for index, body, selectable in chunks:
         has_body = any(not line.startswith("#") for line in body.split("\n"))
-        if not has_body:
+        if not has_body and selectable:
             carry.append(body)
             continue
         merged.append((index, "\n".join(carry + [body]), selectable))
