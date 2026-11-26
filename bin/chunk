@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""chunk: PDF -> párrafos JSONL, uno por línea.
+
+Cada línea: {"source", "page", "section", "text"}.
+Los encabezados no salen como párrafos: se convierten en la `section` del
+párrafo siguiente. Un PDF sin capa de texto falla con código 1.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import pymupdf
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from citas import clean  # noqa: E402
+
+SENTENCE = re.compile(r"(?<=[.!?…])\s+")
+DOTS = re.compile(r"[.…]{4,}")
+NUMBERED = re.compile(r"^\d+(\.\d+)+\.?\s+[A-ZÁÉÍÓÚÑ¿¡]")
+
+
+def body_size(doc) -> float:
+    """Tamaño de fuente dominante, ponderado por caracteres."""
+    counter = Counter()
+    for page in doc:
+        for block in page.get_text("dict")["blocks"]:
+            if block.get("type") != 0:
+                continue
+            for line in block["lines"]:
+                for span in line["spans"]:
+                    if span["text"].strip():
+                        counter[round(span["size"], 1)] += len(span["text"])
+    return counter.most_common(1)[0][0] if counter else 0.0
+
+
+def join(lines) -> str:
+    """Reflota líneas de un párrafo; une guiones de corte si los hay."""
+    out = ""
+    for line in lines:
+        if not out:
+            out = line
+        elif out.endswith("-") and line[:1].islower():
+            out = out[:-1] + line
+        else:
+            out = f"{out} {line}"
+    return clean(out)
+
+
+def units(page, body: float):
+    """Encabezados y párrafos de una página, en orden de lectura."""
+    for block in page.get_text("dict")["blocks"]:
+        if block.get("type") != 0:
+            continue
+        kind, buffer, first = None, [], True
+        for line in block["lines"]:
+            spans = [s for s in line["spans"] if s["text"].strip()]
+            if not spans:
+                continue
+            # El texto se arma con todos los spans: los de sólo espacio son la
+            # separación entre palabras en muchos PDF.
+            text = clean("".join(s["text"] for s in line["spans"]))
+            if not text:
+                continue
+            size = max(s["size"] for s in spans)
+            bold = all("Bold" in s["font"] for s in spans)
+            # Un subtítulo puede ser del mismo cuerpo: lo delata la numeración
+            # cuando abre el bloque ("1.1 Presentación del proyecto").
+            numbered = first and bool(NUMBERED.match(text))
+            is_heading = (size > body * 1.08 or bold or numbered) and len(text) < 90
+            kind_here = "heading" if is_heading else "body"
+            if buffer and kind_here != kind:
+                yield kind, join(buffer)
+                buffer = []
+            kind, buffer, first = kind_here, buffer + [text], False
+        if buffer:
+            yield kind, join(buffer)
+
+
+def split_long(text: str, limit: int):
+    """Parte un párrafo largo en oraciones, sin pasar el límite de caracteres."""
+    if len(text) <= limit:
+        return [text]
+    parts, current = [], ""
+    for sentence in SENTENCE.split(text):
+        candidate = f"{current} {sentence}".strip()
+        if len(candidate) > limit and current:
+            parts.append(current)
+            current = sentence
+        else:
+            current = candidate
+    if current:
+        parts.append(current)
+    return parts
+
+
+def paragraphs(pdf: Path, source: str, min_chars: int, max_chars: int):
+    doc = pymupdf.open(pdf)
+    body = body_size(doc)
+    if not body:
+        sys.exit(f"chunk: no text layer in {pdf}")
+    chars = sum(len(page.get_text()) for page in doc)
+    if chars / doc.page_count < 30:
+        sys.exit(f"chunk: no text layer in {pdf} ({chars} chars in {doc.page_count} pages)")
+
+    section = ""
+    for number, page in enumerate(doc, start=1):
+        for kind, text in units(page, body):
+            if kind == "heading":
+                if DOTS.search(text) or len(text) < 3:
+                    continue
+                section = text
+                continue
+            if len(text) < min_chars or DOTS.search(text):
+                continue
+            for piece in split_long(text, max_chars):
+                if len(piece) >= min_chars:
+                    yield {
+                        "source": source,
+                        "page": number,
+                        "section": section,
+                        "text": piece,
+                    }
+
+
+def merge_page_breaks(records):
+    """Junta el párrafo que sigue en la página siguiente sin puntuación de cierre."""
+    merged = []
+    for record in records:
+        previous = merged[-1] if merged else None
+        continues = (
+            previous
+            and previous["source"] == record["source"]
+            and record["page"] == previous["page"] + 1
+            and not previous["text"].endswith((".", "!", "?", "…", ":", ";"))
+            and record["text"][:1].islower()
+        )
+        if continues:
+            previous["text"] = f"{previous['text']} {record['text']}"
+            continue
+        merged.append(record)
+    return merged
+
+
+def drop_running_heads(records, pages_total: int):
+    """Descarta textos cortos que se repiten en muchas páginas (folios, títulos)."""
+    counts = Counter()
+    for record in records:
+        if len(record["text"]) < 120:
+            counts[record["text"]] += 1
+    repeated = {
+        text
+        for text, times in counts.items()
+        if times >= 5 and times >= pages_total * 0.2
+    }
+    return [r for r in records if not (len(r["text"]) < 120 and r["text"] in repeated)]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("pdf", type=Path, nargs="+")
+    parser.add_argument("--source", help="etiqueta de la fuente (por defecto el nombre del PDF)")
+    parser.add_argument("--min-chars", type=int, default=60)
+    parser.add_argument("--max-chars", type=int, default=1400)
+    args = parser.parse_args()
+
+    for pdf in args.pdf:
+        source = args.source or pdf.stem
+        records = list(paragraphs(pdf, source, args.min_chars, args.max_chars))
+        total = pymupdf.open(pdf).page_count
+        records = merge_page_breaks(drop_running_heads(records, total))
+        if not records:
+            sys.exit(f"chunk: no paragraphs extracted from {pdf}")
+        for record in records:
+            sys.stdout.write(json.dumps(record, ensure_ascii=False) + "\n")
+        print(f"chunk: {pdf.name} -> {len(records)} paragraphs", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

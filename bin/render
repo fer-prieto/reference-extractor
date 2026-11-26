@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""render: ranking.json -> index.html autocontenido.
+
+Un solo archivo: CSS, datos y JS dentro. Se abre con doble clic, sin servidor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+TEMPLATE = r"""<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{
+  --ink:#14110f; --muted:#6f6a65; --line:#e6e2db; --bg:#fbfaf7; --card:#fff;
+  --accent:#b45309; --accent-soft:#fdf1e0; --sel:#fff8ec;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:var(--bg); color:var(--ink);
+  font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+}
+header{
+  display:flex; align-items:baseline; gap:1rem; flex-wrap:wrap;
+  padding:.7rem 1.2rem; border-bottom:1px solid var(--line); background:var(--card);
+}
+header h1{font-size:.95rem; font-weight:600; margin:0; letter-spacing:.01em}
+header .meta{color:var(--muted); font-size:.78rem; margin:0}
+header .spacer{flex:1}
+label.filter{font-size:.78rem; color:var(--muted); display:flex; align-items:center; gap:.35rem; cursor:pointer}
+main{display:grid; grid-template-columns:210px minmax(0,1fr) minmax(340px,33vw); height:calc(100% - 46px)}
+nav,section,aside{overflow:auto; padding:1.1rem}
+nav{border-right:1px solid var(--line); font-size:.8rem}
+nav h2, aside h2{
+  font-size:.7rem; text-transform:uppercase; letter-spacing:.09em;
+  color:var(--muted); font-weight:600; margin:0 0 .6rem;
+}
+nav a{display:block; color:var(--ink); text-decoration:none; padding:.22rem .35rem; border-radius:4px; line-height:1.3}
+nav a:hover{background:var(--accent-soft)}
+nav a span{color:var(--muted); font-variant-numeric:tabular-nums}
+nav a.active{background:var(--accent-soft); font-weight:600}
+section{padding:1.4rem 2rem 4rem; scroll-behavior:smooth}
+section h3{
+  font-size:.72rem; text-transform:uppercase; letter-spacing:.1em; color:var(--accent);
+  font-weight:600; margin:2rem 0 .8rem; padding-bottom:.35rem; border-bottom:1px solid var(--line);
+}
+section h3:first-child{margin-top:0}
+p.para{
+  font:1.02rem/1.68 Georgia,"Iowan Old Style","Times New Roman",serif;
+  margin:0 0 .95rem; padding:.45rem .7rem; border-left:3px solid transparent;
+  border-radius:3px; cursor:pointer;
+}
+p.para:hover{background:#f6f2ea}
+p.para.selected{background:var(--sel); border-left-color:var(--accent)}
+p.para.hidden{display:none}
+.mark{background:var(--accent-soft); color:var(--accent); border-radius:3px; padding:0 2px; font-style:normal}
+aside{border-left:1px solid var(--line); background:var(--card)}
+aside .hint{color:var(--muted); font-size:.82rem; line-height:1.5}
+aside .query{
+  font:.88rem/1.5 Georgia,serif; color:var(--muted); margin:.5rem 0 1rem;
+  padding-left:.7rem; border-left:2px solid var(--line); max-height:7.5rem; overflow:auto;
+}
+.match{border:1px solid var(--line); border-radius:6px; padding:.6rem .7rem; margin-bottom:.6rem; background:var(--bg)}
+.match .top{display:flex; align-items:center; gap:.45rem; font-size:.74rem; color:var(--muted); margin-bottom:.35rem}
+.match .rank{font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums}
+.match .src{font-weight:600; color:var(--ink); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.match .score{font-variant-numeric:tabular-nums}
+.bar{height:3px; background:var(--line); border-radius:2px; overflow:hidden; margin-bottom:.5rem}
+.bar span{display:block; height:100%; background:var(--accent)}
+.match p{font:.84rem/1.55 Georgia,serif; margin:0 0 .5rem; max-height:11rem; overflow:auto}
+.match button{
+  font-size:.7rem; border:1px solid var(--line); background:var(--card); color:var(--muted);
+  border-radius:4px; padding:.2rem .45rem; cursor:pointer;
+}
+.match button:hover{border-color:var(--accent); color:var(--accent)}
+@media (max-width:1100px){
+  main{grid-template-columns:1fr; height:auto}
+  nav,aside{border:0; border-top:1px solid var(--line)}
+  nav,section,aside{overflow:visible}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>__TITLE__</h1>
+  <p class="meta" id="meta"></p>
+  <span class="spacer"></span>
+  <label class="filter"><input type="checkbox" id="only-pending"> solo con citas pendientes</label>
+</header>
+<main>
+  <nav><h2>Secciones</h2><div id="toc"></div></nav>
+  <section id="doc"></section>
+  <aside>
+    <h2>Fuentes más cercanas</h2>
+    <div id="panel"><p class="hint">Elige un párrafo de la izquierda para ver qué fragmentos de las referencias se le parecen.</p></div>
+  </aside>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(() => {
+  const data = JSON.parse(document.getElementById('data').textContent);
+  const doc = document.getElementById('doc');
+  const toc = document.getElementById('toc');
+  const panel = document.getElementById('panel');
+  const PENDING = /(\[\s*\d*\s*\]|\(\s*colocar cita\s*\))/gi;
+
+  document.getElementById('meta').textContent =
+    `${data.paragraphs.length} párrafos · ${data.k} fuentes por párrafo · ${data.model} · ${data.generated}`;
+
+  const escape = (t) => t.replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const marked = (t) => escape(t).replace(PENDING, (m) => `<mark class="mark">${m}</mark>`);
+
+  // Documento: secciones en orden de aparición, párrafos en orden.
+  const sectionEls = new Map();
+  data.paragraphs.forEach((para, index) => {
+    if (!sectionEls.has(para.section)) {
+      const title = document.createElement('h3');
+      title.textContent = para.section || 'Sin sección';
+      title.id = `s-${sectionEls.size}`;
+      doc.appendChild(title);
+      sectionEls.set(para.section, {el: title, count: 0, first: index});
+    }
+    sectionEls.get(para.section).count++;
+
+    const p = document.createElement('p');
+    p.className = 'para';
+    p.dataset.index = index;
+    p.dataset.pending = PENDING.test(para.text) ? '1' : '';
+    PENDING.lastIndex = 0;
+    p.innerHTML = marked(para.text);
+    doc.appendChild(p);
+  });
+
+  // Índice lateral.
+  [...sectionEls.entries()].forEach(([name, info], i) => {
+    const a = document.createElement('a');
+    a.href = `#s-${i}`;
+    a.innerHTML = `${escape(name || 'Sin sección')} <span>${info.count}</span>`;
+    a.dataset.first = info.first;
+    toc.appendChild(a);
+  });
+
+  const paragraphs = [...doc.querySelectorAll('p.para')];
+  const links = [...toc.querySelectorAll('a')];
+  let current = null;
+
+  function select(index, scroll = true) {
+    const p = paragraphs[index];
+    if (!p) return;
+    if (current) current.classList.remove('selected');
+    current = p;
+    p.classList.add('selected');
+    try { history.replaceState(null, '', `#p${index}`); } catch (e) { /* file:// */ }
+    const link = links.find((l) => Number(l.dataset.first) <= index &&
+      index < Number(l.dataset.first) + Number(l.textContent.match(/(\d+)$/)[1]));
+    links.forEach((l) => l.classList.remove('active'));
+    if (link) link.classList.add('active');
+    if (scroll) p.scrollIntoView?.({block: 'center', behavior: 'smooth'});
+    showMatches(data.paragraphs[index]);
+  }
+
+  function showMatches(para) {
+    panel.innerHTML = `<p class="query">${marked(para.text)}</p>`;
+    para.matches.forEach((match, i) => {
+      const card = document.createElement('div');
+      card.className = 'match';
+      card.innerHTML = `
+        <div class="top">
+          <span class="rank">${i + 1}</span>
+          <span class="src">${escape(match.source)}</span>
+          <span>p.&nbsp;${match.page}</span>
+          <span class="score">${(match.score * 100).toFixed(1)}%</span>
+        </div>
+        <div class="bar"><span style="width:${Math.max(0, Math.min(100, match.score * 100))}%"></span></div>
+        <p>${escape(match.text)}</p>
+        <button type="button">copiar fuente</button>`;
+      card.querySelector('button').onclick = () => {
+        navigator.clipboard.writeText(`${match.source}, p. ${match.page}`);
+        card.querySelector('button').textContent = 'copiado';
+        setTimeout(() => (card.querySelector('button').textContent = 'copiar fuente'), 1200);
+      };
+      panel.appendChild(card);
+    });
+  }
+
+  doc.addEventListener('click', (event) => {
+    const p = event.target.closest('p.para');
+    if (p) select(Number(p.dataset.index));
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.target.tagName === 'INPUT') return;
+    const index = current ? Number(current.dataset.index) : -1;
+    if (event.key === 'j' || event.key === 'ArrowDown') {
+      event.preventDefault(); select(Math.min(index + 1, paragraphs.length - 1));
+    }
+    if (event.key === 'k' || event.key === 'ArrowUp') {
+      event.preventDefault(); select(Math.max(index - 1, 0));
+    }
+  });
+
+  document.getElementById('only-pending').onchange = (event) => {
+    paragraphs.forEach((p) => p.classList.toggle('hidden', event.target.checked && !p.dataset.pending));
+  };
+
+  const fromHash = location.hash.match(/^#p(\d+)$/);
+  select(fromHash ? Number(fromHash[1]) : 0, false);
+})();
+</script>
+</body>
+</html>
+"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("ranking", nargs="?", default="-", help="ranking.json (o stdin)")
+    parser.add_argument("--title", default="Localizador de fuentes")
+    parser.add_argument("-o", "--out", default="index.html")
+    args = parser.parse_args()
+
+    source = sys.stdin if args.ranking == "-" else open(args.ranking, encoding="utf-8")
+    with source:
+        payload = json.load(source)
+
+    data = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    html = (
+        TEMPLATE.replace("__TITLE__", args.title)
+        .replace("__DATA__", data)
+    )
+    with open(args.out, "w", encoding="utf-8") as handle:
+        handle.write(html)
+    print(f"render: {args.out} ({len(html)//1024} KB, {len(payload['paragraphs'])} párrafos)",
+          file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

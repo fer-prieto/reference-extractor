@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""embed: párrafos JSONL -> colección de Chroma con embeddings de bge-m3.
+
+Lee JSONL por stdin. Idempotente: el id de cada chunk sale de (fuente,
+página, texto), así que reejecutar actualiza en vez de duplicar.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from citas import MODEL, die, encode, iter_jsonl, load_model  # noqa: E402
+
+ADD_BATCH = 512
+
+
+def chunk_id(record: dict) -> str:
+    key = f"{record['source']}|{record['page']}|{record['text']}"
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:20]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--db", default="data/chroma", help="directorio de Chroma")
+    parser.add_argument("--collection", default="references")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--reset", action="store_true", help="borra la colección antes")
+    args = parser.parse_args()
+
+    records = list(iter_jsonl(sys.stdin))
+    if not records:
+        die("embed: no records on stdin")
+
+    import chromadb
+
+    client = chromadb.PersistentClient(path=args.db)
+    if args.reset:
+        try:
+            client.delete_collection(args.collection)
+        except Exception:
+            pass
+    collection = client.get_or_create_collection(
+        name=args.collection,
+        metadata={"hnsw:space": "cosine", "model": args.model},
+    )
+
+    known = (collection.metadata or {}).get("model")
+    if known and known != args.model:
+        die(f"embed: collection '{args.collection}' was built with {known}, not {args.model}")
+    if collection.count() and not known:
+        die(f"embed: collection '{args.collection}' has no model metadata; use --reset")
+
+    model = load_model(args.model, args.device)
+    total = len(records)
+    for start in range(0, total, ADD_BATCH):
+        batch = records[start : start + ADD_BATCH]
+        vectors = encode(model, [r["text"] for r in batch], args.batch)
+        collection.upsert(
+            ids=[chunk_id(r) for r in batch],
+            embeddings=vectors.tolist(),
+            documents=[r["text"] for r in batch],
+            metadatas=[
+                {"source": r["source"], "page": r["page"], "section": r["section"]}
+                for r in batch
+            ],
+        )
+        done = min(start + ADD_BATCH, total)
+        print(f"embed: {done}/{total}", file=sys.stderr, end="\r")
+
+    print(f"embed: {total} paragraphs, {collection.count()} chunks in '{args.collection}'",
+          file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

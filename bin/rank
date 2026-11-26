@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""rank: párrafos de la tesis -> ranking de chunks por similitud semántica.
+
+Lee la tesis por stdin (JSONL de `chunk`), consulta la colección de Chroma
+y escribe JSON con los k chunks más parecidos de cada párrafo.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from citas import MODEL, die, encode, iter_jsonl, load_model  # noqa: E402
+
+QUERY_BATCH = 32
+SKIP = re.compile(r"bibliograf|referencias|anexo|índice|indice", re.IGNORECASE)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--db", default="data/chroma")
+    parser.add_argument("--collection", default="references")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("-o", "--out", help="archivo de salida (por defecto stdout)")
+    args = parser.parse_args()
+
+    paragraphs = [r for r in iter_jsonl(sys.stdin) if not SKIP.search(r["section"])]
+    if not paragraphs:
+        die("rank: no paragraphs left after filtering")
+
+    import chromadb
+
+    client = chromadb.PersistentClient(path=args.db)
+    collection = client.get_collection(args.collection)
+    known = (collection.metadata or {}).get("model")
+    if known and known != args.model:
+        die(f"rank: collection built with {known}, not {args.model}")
+
+    k = min(args.k, collection.count())
+    model = load_model(args.model, args.device)
+
+    results = []
+    for start in range(0, len(paragraphs), QUERY_BATCH):
+        batch = paragraphs[start : start + QUERY_BATCH]
+        vectors = encode(model, [r["text"] for r in batch], args.batch)
+        answer = collection.query(
+            query_embeddings=vectors.tolist(),
+            n_results=k,
+            include=["documents", "metadatas", "distances"],
+        )
+        for index, record in enumerate(batch):
+            matches = []
+            for text, meta, distance in zip(
+                answer["documents"][index],
+                answer["metadatas"][index],
+                answer["distances"][index],
+            ):
+                matches.append(
+                    {
+                        "source": meta["source"],
+                        "page": meta["page"],
+                        "section": meta["section"],
+                        "text": text,
+                        "score": round(1.0 - float(distance), 4),
+                    }
+                )
+            results.append(
+                {
+                    "id": start + index,
+                    "page": record["page"],
+                    "section": record["section"],
+                    "text": record["text"],
+                    "matches": matches,
+                }
+            )
+        print(f"rank: {len(results)}/{len(paragraphs)}", file=sys.stderr, end="\r")
+
+    payload = {
+        "model": args.model,
+        "k": k,
+        "generated": dt.datetime.now().isoformat(timespec="seconds"),
+        "paragraphs": results,
+    }
+    out = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
+    with out:
+        json.dump(payload, out, ensure_ascii=False)
+    print(f"rank: {len(results)} paragraphs, k={k}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
