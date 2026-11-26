@@ -1,88 +1,78 @@
 # reference-extractor
 
-Dado un párrafo de la tesis, devuelve los fragmentos de las referencias que más
-se le parecen semánticamente, y los sirve en un `index.html` de un solo archivo.
+Dado un párrafo de la tesis, devuelve los fragmentos de los libros que más se
+le parecen semánticamente, ordenados por similitud, en un `index.html` de un
+solo archivo.
 
 No decide qué citar: ordena candidatos para que la decisión sea tuya.
 
 ## Instalación
 
-El código vive en git; el corpus (los PDF) no.
+El código vive en git; el corpus (los `.md`) no.
 
 ```console
 $ git clone git@github.com:fer-prieto/reference-extractor.git
 $ cd reference-extractor
-$ uv venv .venv
-$ uv pip install --python .venv/bin/python torch sentence-transformers chromadb pymupdf
+$ uv sync
 ```
 
-Después se copian a `references/` los PDF (por fuera de git) y:
+Después se dejan los textos en su sitio (fuera de git):
 
-```console
-$ make
+```text
+data/
+├── tesis/tesis-avance.md
+├── references/*.md
+└── pdf/            (opcional, no se usa)
 ```
-
-## Piezas
-
-Cuatro filtros que se encadenan por stdin/stdout con JSONL en medio:
-
-| Filtro | Entrada | Salida | Trabajo |
-|---|---|---|---|
-| `bin/chunk` | PDF | JSONL `{source, page, section, text}` | extrae párrafos con página y sección |
-| `bin/embed` | JSONL | colección Chroma | vectoriza con `BAAI/bge-m3` |
-| `bin/rank` | JSONL de la tesis | JSON | top-k chunks por similitud coseno |
-| `bin/render` | JSON | HTML | visor autocontenido |
-
-`lib/citas.py` guarda lo único que debe ser idéntico entre indexar y consultar:
-la normalización de texto y el modelo.
 
 ## Uso
 
 ```console
-$ make            # corpus -> índice -> ranking -> index.html
-$ make clean      # borra data/ e index.html
-$ make md         # opcional: .md legibles con la skill pdfmd (requiere pdfmd en PATH)
+$ make            # índice -> similitudes -> index.html
+$ make clean      # borra índice, CSV y HTML
 ```
 
-Cada paso también se corre solo:
+Cada etapa también se corre sola:
 
 ```console
-$ .venv/bin/python bin/chunk references/libro.pdf > data/libro.jsonl
-$ .venv/bin/python bin/embed --reset < data/refs.jsonl
-$ .venv/bin/python bin/rank --k 8 < data/thesis.jsonl -o data/ranking.json
-$ .venv/bin/python bin/render data/ranking.json -o index.html
+$ .venv/bin/python bin/index data/references/*.md      # una colección por libro
+$ .venv/bin/python bin/score -o data/scores.csv        # tesis contra todas
+$ .venv/bin/python bin/render -o index.html            # CSV + markdown -> HTML
+$ .venv/bin/python bin/split data/references/*.md      # ver cómo quedó el corte
 ```
 
-## Etiquetas de las fuentes
+## Piezas
 
-`sources.map` es un TSV `archivo-sin-pdf<TAB>etiqueta`. Lo que no esté ahí sale
-con el nombre del archivo. Se edita a mano; no hay magia.
+| Filtro | Entrada | Salida | Trabajo |
+|---|---|---|---|
+| `bin/split` | markdown | JSONL | corta con separadores recursivos |
+| `bin/index` | markdown | colecciones Chroma | una colección por libro |
+| `bin/score` | tesis | CSV | cada trozo contra todos los libros |
+| `bin/render` | CSV + markdown | HTML | visor de tres columnas |
 
-## Requisitos
+`lib/splitter.py` y `lib/citas.py` son lo único que debe coincidir entre
+indexar y consultar: el corte y el modelo.
 
-- Python 3.12 con `torch`, `sentence-transformers`, `chromadb`, `pymupdf`
-  (`uv venv && uv pip install torch sentence-transformers chromadb pymupdf`).
-- GPU opcional: con CUDA va bastante más rápido; sin ella funciona igual.
-- ~2.5 GB de descarga la primera vez (modelo `BAAI/bge-m3`).
+## El visor
+
+- **Izquierda**: índice sacado de los encabezados del markdown.
+- **Centro**: el documento como página de lectura; cada trozo es seleccionable.
+- **Derecha**: vacío hasta que se elige un trozo; después, los fragmentos de
+  todos los libros ordenados de mayor a menor similitud, con el porcentaje.
+
+Se abre con doble clic: el HTML lleva dentro el CSV y el markdown, sin
+servidor ni red.
 
 ## Decisiones
 
-- **Página**: `bin/chunk` lee bloques de `pymupdf`, no markdown. El markdown de
-  `pdfmd` mete `<mark>` en los resaltados y parte palabras (`aprendi z`); para
-  citar hace falta la página y el texto íntegro.
-- **Un chunk = un párrafo** del libro, partido a ~1400 caracteres por oración
-  cuando el párrafo es enorme.
-- **Idempotencia**: el id de cada chunk es `sha1(fuente|página|texto)`, así que
-  `embed` sin `--reset` actualiza en vez de duplicar.
-- **Verificación de modelo**: el nombre del modelo queda en la metadata de la
-  colección; `embed` y `rank` fallan si no coincide con el que se está usando.
-- **PDF sin capa de texto**: `chunk` sale con código 1 y dice qué archivo. No
-  hay OCR.
-
-## Fuera de git
-
-`references/`, `tesis-avance.pdf`, `data/` e `index.html` están en `.gitignore`:
-son corpus de terceros y artefactos generados. Viajan por fuera del repositorio.
+- **Una colección por libro**: el CSV dice de qué libro sale cada fragmento y
+  se puede reindexar uno solo sin tocar los demás.
+- **Corte recursivo**: párrafo, oración, palabra. Un trozo no mezcla dos
+  secciones si puede evitarlo.
+- **Sin solapamiento por defecto**: el visor muestra el documento sin repetir
+  texto; `--overlap` existe si se prefiere lo contrario.
+- **Un chunk = un trozo de 1200 caracteres** como máximo.
+- **Sin páginas**: el corpus son `.md`; la página del PDF ya no existe aquí.
 
 ## Licencia
 

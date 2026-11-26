@@ -1,10 +1,7 @@
-data/
 index.html
 .venv/
 __pycache__/
 *.pyc
-md/
 
-# corpus: libros de terceros y la tesis; no van al repo
-references/
-tesis-avance.pdf
+# corpus, índice y artefactos: fuera del repositorio
+data/

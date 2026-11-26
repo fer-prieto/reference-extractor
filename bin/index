@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""index: un markdown por colección de Chroma.
+
+Cada libro va a su propia colección; el nombre de la colección sale del
+archivo y el nombre legible del primer encabezado del documento.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from citas import MODEL, die, encode, load_model  # noqa: E402
+from splitter import split  # noqa: E402
+
+BATCH = 256
+TITLE = re.compile(r"^#\s+(.+)$", re.MULTILINE)
+
+
+def clean_name(stem: str) -> str:
+    name = re.sub(r"[^a-zA-Z0-9._-]", "_", stem)[:63]
+    return name if len(name) >= 3 else f"doc_{name}"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("md", type=Path, nargs="+")
+    parser.add_argument("--db", default="data/chroma")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--size", type=int, default=1200)
+    parser.add_argument("--overlap", type=int, default=0)
+    parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--reset", action="store_true", help="borra las colecciones antes")
+    args = parser.parse_args()
+
+    import chromadb
+
+    client = chromadb.PersistentClient(path=args.db)
+    if args.reset:
+        for collection in client.list_collections():
+            client.delete_collection(collection.name)
+
+    model = load_model(args.model, args.device)
+    for path in args.md:
+        text = path.read_text(encoding="utf-8")
+        chunks = split(text, args.size, args.overlap)
+        if not chunks:
+            die(f"index: {path} está vacío")
+
+        title = TITLE.search(text)
+        book = title.group(1).strip() if title else path.stem
+        name = clean_name(path.stem)
+
+        try:
+            client.delete_collection(name)
+        except Exception:
+            pass
+        collection = client.get_or_create_collection(
+            name=name,
+            metadata={
+                "hnsw:space": "cosine",
+                "model": args.model,
+                "book": book,
+                "source": path.name,
+            },
+        )
+
+        for start in range(0, len(chunks), BATCH):
+            batch = chunks[start : start + BATCH]
+            collection.add(
+                ids=[f"{name}-{start + i}" for i in range(len(batch))],
+                embeddings=encode(model, batch, args.batch).tolist(),
+                documents=batch,
+            )
+        print(f"index: {path.name} -> '{name}' ({len(chunks)} chunks)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

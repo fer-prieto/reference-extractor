@@ -1,0 +1,13 @@
+[project]
+name = "reference-extractor"
+version = "0.1.0"
+description = "Ranking de fragmentos de referencias por similitud semántica contra una tesis"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "GPL-3.0-only"
+
+dependencies = [
+    "torch>=2.5",
+    "sentence-transformers>=3.0",
+    "chromadb>=1.0",
+]

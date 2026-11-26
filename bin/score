@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""score: cada trozo de la tesis contra todas las colecciones -> CSV.
+
+Columnas: thesis_id, rank, book, score, text
+El texto de cada fragmento viaja en el CSV para que el visor no dependa de
+Chroma. Se consulta cada colección por separado y luego se mezcla el
+resultado de todas, ordenado por similitud.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from citas import MODEL, die, encode, load_model  # noqa: E402
+from splitter import split  # noqa: E402
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--thesis", type=Path, default=Path("data/tesis/tesis-avance.md"))
+    parser.add_argument("--db", default="data/chroma")
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--k", type=int, default=2, help="fragmentos por libro y por trozo")
+    parser.add_argument("--size", type=int, default=1200)
+    parser.add_argument("--overlap", type=int, default=0)
+    parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("-o", "--out", default="data/scores.csv")
+    args = parser.parse_args()
+
+    import chromadb
+
+    client = chromadb.PersistentClient(path=args.db)
+    collections = client.list_collections()
+    if not collections:
+        die("score: no hay colecciones en " + args.db)
+
+    chunks = split(args.thesis.read_text(encoding="utf-8"), args.size, args.overlap)
+    if not chunks:
+        die(f"score: {args.thesis} está vacío")
+
+    model = load_model(args.model, args.device)
+    vectors = encode(model, chunks, args.batch)
+
+    # hits[thesis_id] = [(score, book, text)]
+    hits: dict[int, list[tuple[float, str, str]]] = {i: [] for i in range(len(chunks))}
+    for collection in collections:
+        book = (collection.metadata or {}).get("book", collection.name)
+        k = min(args.k, collection.count())
+        if k == 0:
+            continue
+        answer = collection.query(
+            query_embeddings=vectors.tolist(),
+            n_results=k,
+            include=["documents", "distances"],
+        )
+        for index, (documents, distances) in enumerate(
+            zip(answer["documents"], answer["distances"])
+        ):
+            for text, distance in zip(documents, distances):
+                hits[index].append((1.0 - float(distance), book, text))
+
+    total = 0
+    with open(args.out, "w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["thesis_id", "rank", "book", "score", "text"])
+        for thesis_id in sorted(hits):
+            ordered = sorted(hits[thesis_id], key=lambda hit: hit[0], reverse=True)
+            for rank, (score, book, text) in enumerate(ordered, start=1):
+                writer.writerow([thesis_id, rank, book, f"{score:.4f}", text])
+                total += 1
+    print(f"score: {len(chunks)} chunks, {len(collections)} libros, {total} filas -> {args.out}",
+          file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
