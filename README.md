@@ -55,10 +55,11 @@ indexar y consultar: el corte y el modelo.
 
 ## El visor
 
-- **Izquierda**: índice sacado de los encabezados del markdown.
+- **Izquierda**: índice sacado de los encabezados del markdown, plegable.
 - **Centro**: el documento como página de lectura; cada trozo es seleccionable.
-- **Derecha**: vacío hasta que se elige un trozo; después, los fragmentos de
-  todos los libros ordenados de mayor a menor similitud, con el porcentaje.
+  Sin el índice del documento ni la bibliografía: no se comparan con nada.
+- **Derecha**: vacío hasta que se elige un trozo; después, los tres fragmentos
+  más parecidos de todos los libros, con su porcentaje.
 
 Se abre con doble clic: el HTML lleva dentro el CSV y el markdown, sin
 servidor ni red.

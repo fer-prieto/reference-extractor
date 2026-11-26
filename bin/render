@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -16,6 +17,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from markdown import to_html  # noqa: E402
 from splitter import split  # noqa: E402
+
+# Secciones que no se buscan contra un libro: el índice del propio documento y
+# la bibliografía. Se quitan del visor, no del CSV (los ids no cambian).
+SKIP_H1 = re.compile(r"^#\s+(índice|indice|bibliograf|referencias|anexo)", re.IGNORECASE)
+H1 = re.compile(r"^#\s+")
 
 TEMPLATE = r"""<!doctype html>
 <html lang="es">
@@ -37,12 +43,23 @@ body{
 main{display:grid; grid-template-columns:230px minmax(0,1fr) minmax(340px,36%);
      height:100vh}
 nav,article,aside{overflow:auto; padding:1.4rem 1.1rem}
-nav{border-right:1px solid var(--line); font-size:.82rem; line-height:1.35}
+nav{border-right:1px solid var(--line); font-size:.82rem; line-height:1.35;
+    display:flex; flex-direction:column; gap:.6rem}
+nav button{
+  align-self:flex-end; width:24px; height:24px; padding:0; line-height:1;
+  border:1px solid var(--line); border-radius:4px; background:#fff;
+  color:var(--muted); font-size:.78rem; cursor:pointer;
+}
+nav button:hover{border-color:var(--accent); color:var(--accent)}
 nav a{display:block; color:var(--ink); text-decoration:none; padding:.16rem .4rem;
       border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 nav a:hover{background:var(--hover)}
 nav a.l2{padding-left:1.3rem; color:#4a453e}
 nav a.l3{padding-left:2.3rem; color:#6a645b}
+main.collapsed{grid-template-columns:34px minmax(0,1fr) minmax(340px,36%)}
+main.collapsed nav{padding:.8rem .3rem; overflow:hidden}
+main.collapsed nav .links{display:none}
+main.collapsed nav button{align-self:center}
 article{padding:2rem 3rem 6rem}
 article .chunk{
   border-left:3px solid transparent; padding:.2rem .9rem; margin:0 -.9rem .2rem;
@@ -57,7 +74,6 @@ article p{font:1.02rem/1.7 Georgia,"Iowan Old Style",serif; margin:0 0 .9rem; ma
 article ul,article ol{margin:0 0 .9rem; padding-left:1.4rem; max-width:46rem}
 article li{font:1rem/1.6 Georgia,serif; margin-bottom:.2rem}
 aside{border-left:1px solid var(--line); background:#fff}
-aside .empty{display:none}
 .match{padding:.65rem 0; border-bottom:1px solid var(--line)}
 .match:last-child{border-bottom:0}
 .match .top{font-size:.72rem; color:var(--muted); margin-bottom:.3rem;
@@ -66,15 +82,19 @@ aside .empty{display:none}
 .match .book{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .match p{font:.85rem/1.55 Georgia,serif; margin:0; color:#33302b}
 @media (max-width:1000px){
-  main{grid-template-columns:1fr; height:auto}
+  main,main.collapsed{grid-template-columns:1fr; height:auto}
   article{padding:1.2rem}
   nav,aside{border:0; border-top:1px solid var(--line)}
+  main.collapsed nav .links{display:block}
 }
 </style>
 </head>
 <body>
-<main>
-  <nav>__TOC__</nav>
+<main id="layout">
+  <nav>
+    <button id="toggle" type="button" title="Ocultar índice">«</button>
+    <div class="links">__TOC__</div>
+  </nav>
   <article>__DOC__</article>
   <aside id="panel"></aside>
 </main>
@@ -83,14 +103,17 @@ aside .empty{display:none}
 (() => {
   const scores = JSON.parse(document.getElementById('scores').textContent);
   const panel = document.getElementById('panel');
-  const chunks = [...document.querySelectorAll('article .chunk')];
+  const nodes = [...document.querySelectorAll('article .chunk')];
+  const byIndex = new Map(nodes.map((n) => [Number(n.dataset.index), n]));
+  const order = nodes.map((n) => Number(n.dataset.index));
+  const TOP = 3;
   let current = null;
 
   const esc = (t) => t.replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
   function show(index) {
     panel.innerHTML = '';
-    (scores[index] || []).forEach(([score, book, text]) => {
+    (scores[index] || []).slice(0, TOP).forEach(([score, book, text]) => {
       const node = document.createElement('div');
       node.className = 'match';
       node.innerHTML = `<div class="top"><span class="book">${esc(book)}</span>` +
@@ -101,12 +124,12 @@ aside .empty{display:none}
   }
 
   function select(index, scroll) {
-    const chunk = chunks[index];
-    if (!chunk) return;
-    if (current) current.classList.remove('sel');
-    current = chunk;
-    chunk.classList.add('sel');
-    if (scroll) chunk.scrollIntoView({block: 'center', behavior: 'smooth'});
+    const node = byIndex.get(index);
+    if (!node) return;
+    if (current !== null) byIndex.get(current)?.classList.remove('sel');
+    current = index;
+    node.classList.add('sel');
+    if (scroll) node.scrollIntoView({block: 'center', behavior: 'smooth'});
     show(index);
   }
 
@@ -117,27 +140,59 @@ aside .empty{display:none}
 
   document.querySelector('nav').addEventListener('click', (event) => {
     const link = event.target.closest('a');
-    if (!link) return;
-    select(Number(link.dataset.index), false);
+    if (link) select(Number(link.dataset.index), false);
   });
 
   document.addEventListener('keydown', (event) => {
     if (event.target.tagName === 'INPUT') return;
-    const index = current ? Number(current.dataset.index) : -1;
+    const at = current === null ? -1 : order.indexOf(current);
     if (event.key === 'j' || event.key === 'ArrowDown') {
       event.preventDefault();
-      select(Math.min(index + 1, chunks.length - 1), true);
+      select(order[Math.min(at + 1, order.length - 1)], true);
     }
     if (event.key === 'k' || event.key === 'ArrowUp') {
       event.preventDefault();
-      select(Math.max(index - 1, 0), true);
+      select(order[Math.max(at - 1, 0)], true);
     }
   });
+
+  const layout = document.getElementById('layout');
+  const toggle = document.getElementById('toggle');
+  function apply(collapsed) {
+    layout.classList.toggle('collapsed', collapsed);
+    toggle.textContent = collapsed ? '»' : '«';
+    toggle.title = collapsed ? 'Mostrar índice' : 'Ocultar índice';
+  }
+  toggle.addEventListener('click', () => {
+    const collapsed = !layout.classList.contains('collapsed');
+    apply(collapsed);
+    try { localStorage.setItem('nav', collapsed ? '0' : '1'); } catch (e) {}
+  });
+  let saved = null;
+  try { saved = localStorage.getItem('nav'); } catch (e) {}
+  apply(saved === '0');
 })();
 </script>
 </body>
 </html>
 """
+
+
+def visible_chunks(text: str) -> list[tuple[int, str]]:
+    """Trozos con su índice original, sin índice ni bibliografía."""
+    chunks = split(text)
+    out, skipping = [], False
+    for index, chunk in enumerate(chunks):
+        kept = []
+        for line in chunk.split("\n"):
+            if H1.match(line):
+                skipping = bool(SKIP_H1.match(line))
+            if not skipping:
+                kept.append(line)
+        body = "\n".join(kept).strip()
+        if body:
+            out.append((index, body))
+    return out
 
 
 def read_scores(path: Path) -> dict[str, list[list]]:
@@ -153,21 +208,21 @@ def read_scores(path: Path) -> dict[str, list[list]]:
 
 
 def build(article_md: Path, csv_path: Path, title: str) -> str:
-    chunks = split(article_md.read_text(encoding="utf-8"))
+    chunks = visible_chunks(article_md.read_text(encoding="utf-8"))
     if not chunks:
         sys.exit(f"render: {article_md} está vacío")
 
     doc, toc = [], []
-    for index, chunk in enumerate(chunks):
-        body, headings = to_html(chunk, anchor_prefix=f"c{index}-")
+    for index, text in chunks:
+        body, headings = to_html(text, anchor_prefix=f"c{index}-")
         doc.append(f'<div class="chunk" data-index="{index}" id="c{index}">{body}</div>')
-        for level, text, anchor in headings:
-            toc.append((level, text, anchor, index))
+        for level, heading, anchor in headings:
+            toc.append((level, heading, anchor, index))
 
     nav = "".join(
         f'<a class="l{min(level, 3)}" href="#{anchor}" data-index="{chunk}"'
-        f' title="{text}">{text}</a>'
-        for level, text, anchor, chunk in toc
+        f' title="{heading}">{heading}</a>'
+        for level, heading, anchor, chunk in toc
     )
     scores = json.dumps(read_scores(csv_path), ensure_ascii=False).replace("</", "<\\/")
 
